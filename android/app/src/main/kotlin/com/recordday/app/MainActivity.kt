@@ -486,7 +486,7 @@ class ScreenRecordService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         if (ScreenRecordEngine.isRecording) {
-            ScreenRecordEngine.stop(this, notify: true)
+            ScreenRecordEngine.stop(this, notify = true)
         }
     }
 
@@ -699,6 +699,18 @@ object ScreenRecordEngine {
             null,
             null
         )
+        if (display == null) {
+            try {
+                projection.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                recorder.release()
+            } catch (_: Exception) {
+            }
+            file.delete()
+            return false
+        }
 
         try {
             recorder.start()

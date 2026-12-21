@@ -179,7 +179,7 @@ class MainActivity : FlutterActivity() {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(file.absolutePath)
-            val bitmap: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            val bitmap: Bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
                     1_000_000,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
@@ -236,7 +236,9 @@ class MainActivity : FlutterActivity() {
             val info = MediaCodec.BufferInfo()
 
             for ((track, muxTrack) in trackMap) {
-                extractor.unselectAllTracks()
+                for (selected in trackMap.keys) {
+                    extractor.unselectTrack(selected)
+                }
                 extractor.selectTrack(track)
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 var lastPts = -1L

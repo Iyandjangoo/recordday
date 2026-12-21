@@ -154,10 +154,10 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Future<void> _setZoom(double value) async {
     final CameraController? controller = _controller;
     if (controller == null) return;
-    final double min = controller.value.minZoomLevel;
-    final double max = controller.value.maxZoomLevel;
-    final double target = value.clamp(min, max == 0 ? 1 : max).toDouble();
     try {
+      final double min = await controller.getMinZoomLevel();
+      final double max = await controller.getMaxZoomLevel();
+      final double target = value.clamp(min, max <= 0 ? 1.0 : max).toDouble();
       await controller.setZoomLevel(target);
       if (mounted) setState(() => _zoom = value);
     } catch (_) {}

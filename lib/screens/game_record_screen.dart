@@ -8,6 +8,7 @@ import '../core/settings.dart';
 import '../services/platform_bridge.dart';
 import '../services/screen_recorder.dart';
 import '../theme.dart';
+import '../widgets/countdown.dart';
 import '../widgets/floating_recorder_controls.dart';
 import '../widgets/soft_background.dart';
 import 'gallery_screen.dart';
@@ -41,9 +42,23 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
     super.dispose();
   }
 
+  Future<bool> _ensureOverlayPermission() async {
+    if (await AppPermissions.hasOverlayPermission()) return true;
+    final bool granted = await AppPermissions.requestOverlayPermission();
+    if (!granted && mounted) {
+      _toast('Izinkan "Panel Melayang" dulu supaya bisa merekam.');
+    }
+    return granted;
+  }
+
   Future<void> _start() async {
     if (_busy || _recorder.isRecording) return;
     setState(() => _busy = true);
+
+    if (!await _ensureOverlayPermission()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
 
     if (AppSettings.instance.antiLag) {
       await PlatformBridge.killBackgroundApps();
@@ -55,6 +70,9 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
       DeviceOrientation.landscapeRight,
     ]);
     await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (!mounted) return;
+
+    await runCountdown(context);
     if (!mounted) return;
 
     final bool micGranted = await AppPermissions.microphoneGranted();
@@ -69,6 +87,8 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
       return;
     }
 
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    if (mounted) await PlatformBridge.minimizeApp();
     final bool opened = await PlatformBridge.openApp(_game.packageName);
     if (!mounted) return;
     if (!opened) {

@@ -8,8 +8,9 @@ import '../models/media_item.dart';
 import 'media_library.dart';
 import 'platform_bridge.dart';
 
-/// Rekam layar Android asli: MediaProjection + MediaRecorder di kode native
-/// (MainActivity.kt). Timer di sini hanya untuk tampilan durasi.
+/// Rekam layar Android asli: MediaProjection + MediaRecorder di background
+/// service (ScreenRecordService.kt). Timer di sini mengikuti durasi dari
+/// service, bukan timer pura-pura.
 class ScreenRecorder extends ChangeNotifier {
   ScreenRecorder._() {
     _events.setMethodCallHandler(_handleEvent);
@@ -22,7 +23,6 @@ class ScreenRecorder extends ChangeNotifier {
   bool _paused = false;
   bool _busy = false;
   Duration _elapsed = Duration.zero;
-  DateTime? _startedAt;
   Timer? _ticker;
   Completer<bool>? _startCompleter;
 
@@ -51,20 +51,13 @@ class ScreenRecorder extends ChangeNotifier {
     }
     if (call.method == 'recordingResumed') {
       _paused = false;
-      _startedAt = DateTime.now().subtract(_elapsed);
       notifyListeners();
       return null;
     }
     if (call.method == 'recordingStopped') {
-      final Object? arguments = call.arguments;
-      final Map<dynamic, dynamic>? args =
-          arguments is Map ? arguments as Map<dynamic, dynamic> : null;
-      final String? path = args?['path'] as String?;
-      final int size = (args?['size'] as num?)?.toInt() ?? 0;
+      // File sudah divalidasi & disimpan native (folder RecordDay + Galeri HP).
       _reset();
-      if (path != null && path.isNotEmpty && size >= 100 * 1024) {
-        await MediaLibrary.instance.importFile(path, isVideo: true);
-      }
+      await MediaLibrary.instance.refresh();
       return null;
     }
     return null;
@@ -105,20 +98,30 @@ class ScreenRecorder extends ChangeNotifier {
       _recording = true;
       _paused = false;
       _elapsed = Duration.zero;
-      _startedAt = DateTime.now();
-      _ticker?.cancel();
-      _ticker = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
-        final DateTime? startedAt = _startedAt;
-        if (startedAt != null && !_paused) {
-          _elapsed = DateTime.now().difference(startedAt);
-          notifyListeners();
-        }
-      });
+      _startTicker();
     }
 
     _busy = false;
     notifyListeners();
     return started;
+  }
+
+  void _startTicker() {
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
+      _syncFromNative();
+    });
+  }
+
+  Future<void> _syncFromNative() async {
+    if (!_recording) return;
+    final Map<String, dynamic>? status = await PlatformBridge.screenRecordingStatus();
+    if (!_recording || status == null) return;
+    final int ms = (status['elapsedMs'] as num?)?.toInt() ?? _elapsed.inMilliseconds;
+    final bool paused = status['paused'] as bool? ?? _paused;
+    _elapsed = Duration(milliseconds: ms);
+    _paused = paused;
+    notifyListeners();
   }
 
   Future<bool> pause() async {
@@ -136,7 +139,6 @@ class ScreenRecorder extends ChangeNotifier {
     final bool ok = await PlatformBridge.resumeScreenRecording();
     if (ok) {
       _paused = false;
-      _startedAt = DateTime.now().subtract(_elapsed);
       notifyListeners();
     }
     return ok;
@@ -149,7 +151,17 @@ class ScreenRecorder extends ChangeNotifier {
     final String? path = result?['path'] as String?;
     final int size = (result?['size'] as num?)?.toInt() ?? 0;
     if (path == null || path.isEmpty || size < 100 * 1024) return null;
-    return MediaLibrary.instance.importFile(path, isVideo: true);
+
+    await MediaLibrary.instance.refresh();
+    for (final MediaItem item in MediaLibrary.instance.items) {
+      if (item.path == path) return item;
+    }
+    return MediaItem(
+      path: path,
+      isVideo: true,
+      sizeBytes: size,
+      modified: DateTime.now(),
+    );
   }
 
   void _reset() {
@@ -158,7 +170,6 @@ class ScreenRecorder extends ChangeNotifier {
     _recording = false;
     _paused = false;
     _elapsed = Duration.zero;
-    _startedAt = null;
     notifyListeners();
   }
 }

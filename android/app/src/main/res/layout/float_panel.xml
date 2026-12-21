@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floatRoot"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_float_panel"
+    android:elevation="10dp"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <TextView
+        android:id="@+id/dragHandle"
+        android:layout_width="92dp"
+        android:layout_height="30dp"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="● REC  00:00"
+        android:textColor="#FF0000"
+        android:textSize="10sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:id="@+id/actionPanel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/btnPause"
+            style="@style/OverlayAction"
+            android:text="Jeda" />
+
+        <TextView
+            android:id="@+id/btnStop"
+            style="@style/OverlayAction"
+            android:text="■  Stop"
+            android:textColor="#FF0000" />
+
+        <TextView
+            android:id="@+id/btnDraw"
+            style="@style/OverlayAction"
+            android:text="✎  Corat"
+            android:textColor="#2196F3" />
+    </LinearLayout>
+</LinearLayout>

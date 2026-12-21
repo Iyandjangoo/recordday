@@ -111,11 +111,11 @@ SYSTEM_ALERT_WINDOW, KILL_BACKGROUND_PROCESSES.
 
 ## Catatan Teknis
 
-- **Rekam layar asli**: MediaProjection + MediaRecorder + foreground service diimplementasikan native di `MainActivity.kt`. Timer hanya tampilan durasi. Jeda/Lanjut memakai `MediaRecorder.pause()/resume()` asli.
+- **Rekam layar asli**: MediaProjection + MediaRecorder + foreground service native di `ScreenRecordService.kt`. Timer membaca durasi asli dari service, bukan timer pura-pura. Jeda/Lanjut memakai `MediaRecorder.pause()/resume()` asli.
 - **Validasi hasil rekaman**: file di bawah 100 KB dianggap gagal dan tidak disimpan ke galeri.
 - **Corat-coret** adalah papan gambar yang ikut terekam layar dan bisa disimpan
   sebagai foto.
-- **Panel melayang** berjalan di dalam aplikasi (bukan overlay sistem).
+- **Panel melayang** saat aplikasi terlihat ada di dalam app; saat app di-minimize muncul bubble overlay sistem (`TYPE_APPLICATION_OVERLAY`) dengan Jeda/Stop/Corat-coret yang bisa digeser. Butuh izin overlay (Pengaturan > Panel Melayang).
 - **Audio "Suara HP"** mengikuti dukungan perangkat Android; plugin hanya
   membedakan rekam tanpa suara dan dengan suara.
 - **Bitrate/fps rekam layar** mengikuti encoder perangkat; angka di pengaturan
@@ -137,12 +137,12 @@ SYSTEM_ALERT_WINDOW, KILL_BACKGROUND_PROCESSES.
 | `videoInfo` | durasi video |
 | `videoThumbnail` | thumbnail video untuk galeri |
 | `exportVideo` | potong / ubah kecepatan video tanpa encode ulang |
-| `batteryTemperature` | suhu baterai untuk overlay rekam |
 | `killBackgroundApps` | bersihkan proses background (mode anti lag) |
 | `openApp` | buka game ML / FF / PUBG |
+| `minimizeApp` | auto-minimize setelah mulai merekam |
 | `startScreenRecording` | izin MediaProjection + mulai MediaRecorder native |
 | `stopScreenRecording` | stop recorder/projection, validasi ukuran file |
-| `pauseScreenRecording` / `resumeScreenRecording` | jeda & lanjut asli |
+| `pauseScreenRecording` / `resumeScreenRecording` | jeda & lanjut asli (MediaRecorder) |
 | `screenRecordingStatus` | status rekaman native |
 
 Dibuat untuk anak muda Indonesia.

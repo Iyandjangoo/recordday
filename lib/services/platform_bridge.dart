@@ -67,16 +67,6 @@ class PlatformBridge {
     }
   }
 
-  static Future<double?> batteryTemperature() async {
-    try {
-      return await _channel.invokeMethod<double>('batteryTemperature');
-    } on PlatformException {
-      return null;
-    } on MissingPluginException {
-      return null;
-    }
-  }
-
   static Future<bool> killBackgroundApps() async {
     try {
       return await _channel.invokeMethod<bool>('killBackgroundApps') ?? false;
@@ -92,6 +82,16 @@ class PlatformBridge {
       return await _channel.invokeMethod<bool>('openApp', <String, dynamic>{
         'packageName': packageName,
       }) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  static Future<bool> minimizeApp() async {
+    try {
+      return await _channel.invokeMethod<bool>('minimizeApp') ?? false;
     } on PlatformException {
       return false;
     } on MissingPluginException {

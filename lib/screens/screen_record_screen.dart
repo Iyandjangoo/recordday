@@ -1,7 +1,4 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/formatters.dart';
@@ -33,102 +30,49 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
   bool _deviceAudio = true;
   bool _busy = false;
   bool _showScribble = false;
-  bool _fpsDialogShown = false;
-
-  double _fps = 60;
-  double? _temperature;
-
-  Timer? _monitorTimer;
-  Timer? _temperatureTimer;
 
   @override
   void initState() {
     super.initState();
-    SchedulerBinding.instance.addTimingsCallback(_onFrameTimings);
-    _monitorTimer = Timer.periodic(const Duration(seconds: 2), (Timer timer) => _tickMonitor());
-    _temperatureTimer = Timer.periodic(const Duration(seconds: 5), (Timer timer) => _readTemperature());
-    _readTemperature();
     if (widget.autoStart) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _start());
     }
   }
 
-  @override
-  void dispose() {
-    SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
-    _monitorTimer?.cancel();
-    _temperatureTimer?.cancel();
-    super.dispose();
-  }
 
-  void _onFrameTimings(List<FrameTiming> timings) {
-    if (timings.isEmpty) return;
-    double total = 0;
-    for (final FrameTiming timing in timings) {
-      total += timing.totalSpan.inMicroseconds;
+  Future<bool> _ensureOverlayPermission() async {
+    if (await AppPermissions.hasOverlayPermission()) return true;
+    final bool granted = await AppPermissions.requestOverlayPermission();
+    if (!granted && mounted) {
+      _toast('Izinkan "Panel Melayang" dulu supaya bisa merekam.');
     }
-    final double averageMs = total / timings.length / 1000;
-    if (averageMs <= 0) return;
-    _fps = (1000 / averageMs).clamp(1.0, 120.0).toDouble();
-  }
-
-  Future<void> _readTemperature() async {
-    final double? value = await PlatformBridge.batteryTemperature();
-    if (!mounted || value == null) return;
-    setState(() => _temperature = value);
-  }
-
-  void _tickMonitor() {
-    if (!mounted) return;
-    setState(() {});
-    final bool foreground = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-    if (_recorder.isRecording && foreground && _fps < 25 && !_fpsDialogShown) {
-      _fpsDialogShown = true;
-      _askLowerQuality();
-    }
-  }
-
-  Future<void> _askLowerQuality() async {
-    if (!mounted) return;
-    final bool? lower = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: const Text('FPS turun', style: TextStyle(fontWeight: FontWeight.w800)),
-          content: const Text(
-            'FPS turun, mau turun ke 720p? Pengaturan 720p 30fps lebih ringan untuk rekaman berikutnya.',
-          ),
-          actions: <Widget>[
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Tetap')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Turun ke 720p')),
-          ],
-        );
-      },
-    );
-    if (lower == true) {
-      AppSettings.instance.setQuality(VideoQuality.p720x30);
-      if (mounted) _toast('Kualitas 720p 30fps aktif');
-    }
+    return granted;
   }
 
   Future<void> _start() async {
     if (_busy || _recorder.isRecording) return;
     setState(() => _busy = true);
 
+    if (!await _ensureOverlayPermission()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+
     final bool micGranted = await AppPermissions.microphoneGranted();
     final bool wantsAudio = _mic || _deviceAudio;
     final bool started = await _recorder.start(audio: wantsAudio && micGranted);
     if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _fpsDialogShown = false;
-    });
+    setState(() => _busy = false);
     if (!started) {
       _toast('Rekaman layar tidak bisa dimulai. Pastikan izin rekam layar diberikan.');
-    } else if (wantsAudio && !micGranted) {
+      return;
+    }
+    if (wantsAudio && !micGranted) {
       _toast('Izin mikrofon belum aktif - merekam tanpa audio.');
     }
+    // Panel overlay mengambil alih, app di-minimize seperti XRecorder.
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    if (mounted) await PlatformBridge.minimizeApp();
   }
 
   Future<void> _stop() async {
@@ -546,13 +490,6 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
             bottom: 12,
             child: Row(
               children: <Widget>[
-                _Pill(icon: Icons.speed_rounded, label: 'FPS ${_fps.toStringAsFixed(0)}', color: AppColors.lilacInk),
-                const SizedBox(width: 8),
-                _Pill(
-                  icon: Icons.thermostat_rounded,
-                  label: _temperature == null ? '--°C' : '${_temperature!.toStringAsFixed(1)}°C',
-                  color: AppColors.peachInk,
-                ),
                 const Spacer(),
                 if (_recorder.isPaused)
                   const _Pill(icon: Icons.pause_rounded, label: 'Jeda', color: AppColors.lemonInk),

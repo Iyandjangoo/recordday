@@ -46,7 +46,7 @@ recordday/
 
 ## Cara Build
 
-Kebutuhan: Flutter 3.24+ / Dart 3.4+, Android SDK 35, JDK 17.
+Kebutuhan: Flutter 3.50.3+ (stable), Android SDK 36, JDK 17. minSdk 24, targetSdk 36.
 
 ```bash
 cd recordday

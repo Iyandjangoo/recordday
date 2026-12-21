@@ -36,7 +36,7 @@ recordday/
 │  ├─ services/
 │  │  ├─ media_library.dart    # 1 galeri foto + video, thumbnail, simpan/hapus
 │  │  ├─ platform_bridge.dart  # MethodChannel ke kode Android
-│  │  └─ screen_recorder.dart  # flutter_screen_recording + timer + simpan
+│  │  └─ screen_recorder.dart  # MediaProjection native + timer + simpan
 │  ├─ screens/                # home, kamera, rekam layar, rekam game,
 │  │                          # galeri, pemutar, editor, riwayat, pengaturan
 │  └─ widgets/                # komponen UI (logo, tombol rekam, countdown, dll)
@@ -111,9 +111,8 @@ SYSTEM_ALERT_WINDOW, KILL_BACKGROUND_PROCESSES.
 
 ## Catatan Teknis
 
-- **Jeda rekam layar**: `flutter_screen_recording` belum punya pause asli. Tombol
-  **Jeda** menghentikan segmen sekarang dan langsung menyimpannya; **Lanjut**
-  memulai segmen baru. Panel melayang berisi Jeda, Stop dan Corat-coret.
+- **Rekam layar asli**: MediaProjection + MediaRecorder + foreground service diimplementasikan native di `MainActivity.kt`. Timer hanya tampilan durasi. Jeda/Lanjut memakai `MediaRecorder.pause()/resume()` asli.
+- **Validasi hasil rekaman**: file di bawah 100 KB dianggap gagal dan tidak disimpan ke galeri.
 - **Corat-coret** adalah papan gambar yang ikut terekam layar dan bisa disimpan
   sebagai foto.
 - **Panel melayang** berjalan di dalam aplikasi (bukan overlay sistem).
@@ -141,5 +140,9 @@ SYSTEM_ALERT_WINDOW, KILL_BACKGROUND_PROCESSES.
 | `batteryTemperature` | suhu baterai untuk overlay rekam |
 | `killBackgroundApps` | bersihkan proses background (mode anti lag) |
 | `openApp` | buka game ML / FF / PUBG |
+| `startScreenRecording` | izin MediaProjection + mulai MediaRecorder native |
+| `stopScreenRecording` | stop recorder/projection, validasi ukuran file |
+| `pauseScreenRecording` / `resumeScreenRecording` | jeda & lanjut asli |
+| `screenRecordingStatus` | status rekaman native |
 
 Dibuat untuk anak muda Indonesia.

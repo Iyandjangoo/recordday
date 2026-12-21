@@ -1,33 +1,63 @@
 package com.recordday.app
 
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import kotlin.math.max
 
 class MainActivity : FlutterActivity() {
     private val channelName = "recordday/native"
+    private val eventChannelName = "recordday/native_events"
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingStartResult: MethodChannel.Result? = null
+    private var pendingConfig: Map<String, Any>? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        val eventChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, eventChannelName)
+        ScreenRecordEngine.listener = { method, args ->
+            mainHandler.post {
+                try {
+                    eventChannel.invokeMethod(method, args)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -107,12 +137,63 @@ class MainActivity : FlutterActivity() {
                         result.success(packageName != null && openApp(packageName))
                     }
 
+                    "startScreenRecording" -> {
+                        if (ScreenRecordEngine.isRecording) {
+                            result.success(false)
+                        } else {
+                            pendingConfig = mapOf(
+                                "audio" to (call.argument<Boolean>("audio") ?: false),
+                                "fps" to (call.argument<Number>("fps")?.toInt() ?: 30),
+                                "bitrate" to (call.argument<Number>("bitrate")?.toInt() ?: 8_000_000),
+                                "longSide" to (call.argument<Number>("longSide")?.toInt() ?: 1920),
+                            )
+                            pendingStartResult = result
+                            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+                        }
+                    }
+
+                    "stopScreenRecording" -> result.success(ScreenRecordEngine.stop(this))
+                    "pauseScreenRecording" -> result.success(ScreenRecordEngine.pause())
+                    "resumeScreenRecording" -> result.success(ScreenRecordEngine.resume())
+                    "screenRecordingStatus" -> result.success(ScreenRecordEngine.status())
+
                     else -> result.notImplemented()
                 }
             }
     }
 
-    /** Salin file ke MediaStore supaya muncul di Galeri HP. */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SCREEN_CAPTURE) return
+        val pending = pendingStartResult
+        val config = pendingConfig
+        pendingStartResult = null
+        pendingConfig = null
+
+        if (resultCode != Activity.RESULT_OK || data == null || config == null) {
+            pending?.success(false)
+            return
+        }
+
+        val serviceIntent = Intent(this, ScreenRecordService::class.java).apply {
+            action = ScreenRecordService.ACTION_START
+            putExtra(ScreenRecordService.EXTRA_RESULT_CODE, resultCode)
+            putExtra(ScreenRecordService.EXTRA_DATA, data)
+            putExtra(ScreenRecordService.EXTRA_AUDIO, config["audio"] as Boolean)
+            putExtra(ScreenRecordService.EXTRA_FPS, config["fps"] as Int)
+            putExtra(ScreenRecordService.EXTRA_BITRATE, config["bitrate"] as Int)
+            putExtra(ScreenRecordService.EXTRA_LONG_SIDE, config["longSide"] as Int)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
+        pending?.success(true)
+    }
+
+    /** Salin file ke MediaStore supaya muncul di Galeri HP (Movies/RecordDay). */
     private fun saveToGallery(file: File, isVideo: Boolean): String? {
         if (!file.exists()) return null
         val mime = when {
@@ -205,10 +286,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /**
-     * Potong video dan/atau ubah kecepatan tanpa encode ulang.
-     * PTS sample diskalakan sesuai kecepatan, jadi audio ikut berubah pitch.
-     */
+    /** Potong video dan/atau ubah kecepatan tanpa encode ulang (MediaExtractor + MediaMuxer). */
     private fun exportVideo(input: File, output: File, startMs: Long, endMs: Long, speed: Double): String? {
         if (!input.exists()) return null
         val safeSpeed = if (speed <= 0.0) 1.0 else speed
@@ -326,4 +404,446 @@ class MainActivity : FlutterActivity() {
             false
         }
     }
+
+    companion object {
+        private const val REQUEST_SCREEN_CAPTURE = 8848
+    }
+}
+
+/**
+ * Foreground service yang menahan MediaProjection + MediaRecorder tetap hidup
+ * saat aplikasi di background (mis. saat merekam game).
+ */
+class ScreenRecordService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action != ACTION_START) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        createNotificationChannel()
+        val notification = buildNotification()
+        val audio = intent.getBooleanExtra(EXTRA_AUDIO, false)
+        val foregroundStarted = startForegroundSafely(notification, audio)
+        if (!foregroundStarted) {
+            ScreenRecordEngine.listener?.invoke(
+                "recordingError",
+                mapOf("message" to "Foreground service gagal dimulai")
+            )
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_DATA)
+        }
+        val fps = intent.getIntExtra(EXTRA_FPS, 30)
+        val bitrate = intent.getIntExtra(EXTRA_BITRATE, 8_000_000)
+        val longSide = intent.getIntExtra(EXTRA_LONG_SIDE, 1920)
+
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            ScreenRecordEngine.listener?.invoke(
+                "recordingError",
+                mapOf("message" to "Izin rekam layar ditolak")
+            )
+            stopForeground(true)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val started = ScreenRecordEngine.start(
+            this,
+            resultCode,
+            data,
+            audio,
+            fps,
+            bitrate,
+            longSide
+        )
+        if (!started) {
+            ScreenRecordEngine.listener?.invoke(
+                "recordingError",
+                mapOf("message" to "MediaRecorder gagal dimulai")
+            )
+            stopForeground(true)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        ScreenRecordEngine.listener?.invoke(
+            "recordingStarted",
+            mapOf("path" to (ScreenRecordEngine.outputPath ?: ""))
+        )
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (ScreenRecordEngine.isRecording) {
+            ScreenRecordEngine.stop(this, notify: true)
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Rekam layar RecordDay",
+            NotificationManager.IMPORTANCE_LOW
+        )
+        channel.description = "Notifikasi saat RecordDay merekam layar"
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun startForegroundSafely(notification: Notification, audio: Boolean): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                if (audio) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                startForeground(NOTIFICATION_ID, notification, types)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (_: Exception) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setContentTitle("RecordDay")
+            .setContentText("Sedang merekam layar...")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentIntent(openIntent)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        const val ACTION_START = "com.recordday.app.action.START"
+        const val EXTRA_RESULT_CODE = "resultCode"
+        const val EXTRA_DATA = "data"
+        const val EXTRA_AUDIO = "audio"
+        const val EXTRA_FPS = "fps"
+        const val EXTRA_BITRATE = "bitrate"
+        const val EXTRA_LONG_SIDE = "longSide"
+        private const val CHANNEL_ID = "recordday_recording"
+        private const val NOTIFICATION_ID = 4242
+    }
+}
+
+/**
+ * Inti rekam layar: MediaProjection + MediaRecorder + VirtualDisplay.
+ * Semua dijalankan di main thread (MediaRecorder butuh Looper).
+ */
+object ScreenRecordEngine {
+    var listener: ((String, Map<String, Any>?) -> Unit)? = null
+
+    private var mediaRecorder: MediaRecorder? = null
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var outputFile: File? = null
+
+    var isRecording = false
+        private set
+    var isPaused = false
+        private set
+    var startedAt = 0L
+        private set
+
+    val outputPath: String?
+        get() = outputFile?.absolutePath
+
+    fun start(
+        context: Context,
+        resultCode: Int,
+        data: Intent,
+        audio: Boolean,
+        fps: Int,
+        bitrate: Int,
+        longSide: Int
+    ): Boolean {
+        if (isRecording) return false
+
+        val metrics = DisplayMetrics()
+        val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            metrics.widthPixels = bounds.width()
+            metrics.heightPixels = bounds.height()
+            metrics.densityDpi = context.resources.displayMetrics.densityDpi
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+        }
+
+        val rawWidth = metrics.widthPixels
+        val rawHeight = metrics.heightPixels
+        if (rawWidth <= 0 || rawHeight <= 0) return false
+        val scale = longSide.toDouble() / max(rawWidth, rawHeight).toDouble()
+        var width = (rawWidth * scale).toInt()
+        var height = (rawHeight * scale).toInt()
+        width -= width % 2
+        height -= height % 2
+        if (width < 2 || height < 2) return false
+
+        val dir = File(context.cacheDir, "RecordDay")
+        if (!dir.exists() && !dir.mkdirs()) return false
+        val file = File(dir, "RecordDay_${System.currentTimeMillis()}.mp4")
+
+        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+
+        try {
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            if (audio) recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            if (audio) recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setVideoSize(width, height)
+            recorder.setVideoFrameRate(fps)
+            recorder.setVideoEncodingBitRate(bitrate)
+            if (audio) {
+                recorder.setAudioChannels(1)
+                recorder.setAudioSamplingRate(44100)
+                recorder.setAudioEncodingBitRate(96000)
+            }
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+        } catch (_: Exception) {
+            try {
+                recorder.release()
+            } catch (_: Exception) {
+            }
+            file.delete()
+            return false
+        }
+
+        val projectionManager =
+            context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = try {
+            projectionManager.getMediaProjection(resultCode, data)
+        } catch (_: Exception) {
+            null
+        }
+        if (projection == null) {
+            try {
+                recorder.release()
+            } catch (_: Exception) {
+            }
+            file.delete()
+            return false
+        }
+
+        projection.registerCallback(
+            object : MediaProjection.Callback() {
+                override fun onStop() {
+                    stop(context, notify = true)
+                }
+            },
+            Handler(Looper.getMainLooper())
+        )
+
+        val surface = recorder.surface
+        val display = projection.createVirtualDisplay(
+            "RecordDay",
+            width,
+            height,
+            metrics.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            surface,
+            null,
+            null
+        )
+
+        try {
+            recorder.start()
+        } catch (_: Exception) {
+            try {
+                display.release()
+            } catch (_: Exception) {
+            }
+            try {
+                projection.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                recorder.release()
+            } catch (_: Exception) {
+            }
+            file.delete()
+            return false
+        }
+
+        mediaRecorder = recorder
+        mediaProjection = projection
+        virtualDisplay = display
+        outputFile = file
+        isRecording = true
+        isPaused = false
+        startedAt = System.currentTimeMillis()
+        return true
+    }
+
+    fun pause(): Boolean {
+        if (!isRecording || isPaused) return false
+        return try {
+            mediaRecorder?.pause()
+            isPaused = true
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun resume(): Boolean {
+        if (!isRecording || !isPaused) return false
+        return try {
+            mediaRecorder?.resume()
+            isPaused = false
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun stop(context: Context, notify: Boolean = false): Map<String, Any>? {
+        if (!isRecording) return null
+        val recorder = mediaRecorder
+        val file = outputFile
+
+        // MediaRecorder.stop() saat paused bisa melempar error di sebagian HP.
+        if (isPaused) {
+            try {
+                recorder?.resume()
+            } catch (_: Exception) {
+            }
+        }
+        isRecording = false
+        isPaused = false
+
+        var stopFailed = false
+        try {
+            recorder?.stop()
+        } catch (_: RuntimeException) {
+            stopFailed = true
+        }
+        try {
+            recorder?.reset()
+        } catch (_: Exception) {
+        }
+        try {
+            recorder?.release()
+        } catch (_: Exception) {
+        }
+        mediaRecorder = null
+
+        try {
+            virtualDisplay?.release()
+        } catch (_: Exception) {
+        }
+        virtualDisplay = null
+        try {
+            mediaProjection?.stop()
+        } catch (_: Exception) {
+        }
+        mediaProjection = null
+        outputFile = null
+
+        try {
+            context.stopService(Intent(context, ScreenRecordService::class.java))
+        } catch (_: Exception) {
+        }
+
+        val durationMs = if (startedAt > 0) System.currentTimeMillis() - startedAt else 0L
+        startedAt = 0L
+
+        var result: Map<String, Any>? = null
+        if (stopFailed || file == null) {
+            try {
+                file?.delete()
+            } catch (_: Exception) {
+            }
+            listener?.invoke(
+                "recordingError",
+                mapOf("message" to "Rekaman gagal: MediaRecorder tidak menghasilkan video")
+            )
+        } else {
+            val size = file.length()
+            if (size < MIN_VALID_SIZE) {
+                file.delete()
+                listener?.invoke(
+                    "recordingError",
+                    mapOf("message" to "Hasil rekaman terlalu kecil (${size / 1024} KB)")
+                )
+            } else {
+                result = mapOf(
+                    "path" to file.absolutePath,
+                    "size" to size,
+                    "durationMs" to durationMs
+                )
+            }
+        }
+
+        if (notify) {
+            val emptyResult: Map<String, Any> = mapOf("path" to "", "size" to 0)
+            listener?.invoke("recordingStopped", result ?: emptyResult)
+        }
+        return result
+    }
+
+    fun status(): Map<String, Any> {
+        return mapOf(
+            "recording" to isRecording,
+            "paused" to isPaused,
+            "startedAt" to startedAt,
+            "path" to (outputFile?.absolutePath ?: "")
+        )
+    }
+
+    private const val MIN_VALID_SIZE = 100 * 1024L
 }

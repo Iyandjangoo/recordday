@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/capture_mode.dart';
 import '../core/formatters.dart';
@@ -34,6 +35,12 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
+    super.dispose();
+  }
+
   Future<void> _start() async {
     if (_busy || _recorder.isRecording) return;
     setState(() => _busy = true);
@@ -41,6 +48,14 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
     if (AppSettings.instance.antiLag) {
       await PlatformBridge.killBackgroundApps();
     }
+
+    // Rekam game selalu landscape (ML, FF, PUBG).
+    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (!mounted) return;
 
     await runCountdown(context);
     if (!mounted) return;
@@ -51,6 +66,8 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
     setState(() => _busy = false);
 
     if (!started) {
+      await SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
+      if (!mounted) return;
       _toast('Rekaman tidak bisa dimulai. Cek izin rekam layar.');
       return;
     }
@@ -64,6 +81,7 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
 
   Future<void> _stop() async {
     final bool saved = await _recorder.stop() != null;
+    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
     if (!mounted) return;
     _toast(saved ? 'Rekaman game tersimpan ke galeri' : 'Rekaman gagal disimpan');
   }

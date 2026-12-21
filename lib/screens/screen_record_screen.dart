@@ -157,21 +157,15 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
   }
 
   Future<void> _pauseOrResume() async {
-    if (_recorder.isRecording) {
-      final bool confirmed = await showConfirmSheet(
-        context,
-        title: 'Jeda rekaman?',
-        message: 'Plugin rekam layar tidak punya pause asli. Segmen ini akan dihentikan dan langsung disimpan, lalu Lanjut memulai segmen baru.',
-        confirmLabel: 'Jeda & simpan',
-      );
-      if (!confirmed) return;
-      final MediaItem? saved = await _recorder.pauseSegment();
-      if (!mounted) return;
-      _toast(saved != null ? 'Segmen disimpan. Tap Lanjut untuk melanjutkan.' : 'Gagal menjeda');
-    } else if (_recorder.isPaused) {
-      final bool resumed = await _recorder.resumeSegment();
+    if (!_recorder.isRecording) return;
+    if (_recorder.isPaused) {
+      final bool resumed = await _recorder.resume();
       if (!mounted) return;
       if (!resumed) _toast('Gagal melanjutkan rekaman');
+    } else {
+      final bool paused = await _recorder.pause();
+      if (!mounted) return;
+      if (!paused) _toast('Gagal menjeda rekaman');
     }
   }
 
@@ -311,7 +305,7 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
               ),
             ),
           ),
-          if (_recorder.isActive || _busy)
+          if (_recorder.isRecording)
             Positioned(
               left: _panelOffset.dx,
               top: _panelOffset.dy,
@@ -471,7 +465,11 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  recording ? 'Sedang merekam layar kamu' : 'Siap merekam layar kamu',
+                  _recorder.isPaused
+                      ? 'Rekaman dijeda - tap Lanjut'
+                      : recording
+                          ? 'Sedang merekam layar kamu'
+                          : 'Siap merekam layar kamu',
                   style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 11.5),
                 ),
                 const SizedBox(height: 6),
@@ -643,27 +641,25 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
       height: 54,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(
-          backgroundColor: recording ? AppColors.recRed : AppColors.blue,
+          backgroundColor: recording && !paused ? AppColors.recRed : AppColors.blue,
         ),
         onPressed: _busy
             ? null
             : recording
-                ? _stop
-                : paused
-                    ? _pauseOrResume
-                    : _start,
+                ? (paused ? _pauseOrResume : _stop)
+                : _start,
         icon: Icon(
-          recording
-              ? Icons.stop_rounded
-              : paused
-                  ? Icons.play_arrow_rounded
+          paused
+              ? Icons.play_arrow_rounded
+              : recording
+                  ? Icons.stop_rounded
                   : Icons.fiber_manual_record_rounded,
         ),
         label: Text(
-          recording
-              ? 'Stop Perekaman'
-              : paused
-                  ? 'Lanjut Perekaman'
+          paused
+              ? 'Lanjut Perekaman'
+              : recording
+                  ? 'Stop Perekaman'
                   : 'Mulai Perekaman',
         ),
       ),
@@ -671,7 +667,6 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
   }
 
   Widget _buildFloatingPanel() {
-    final bool recording = _recorder.isRecording;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 11),
       decoration: BoxDecoration(
@@ -685,8 +680,8 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           _PanelButton(
-            icon: recording ? Icons.pause_rounded : Icons.play_arrow_rounded,
-            label: recording ? 'Jeda' : 'Lanjut',
+            icon: _recorder.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+            label: _recorder.isPaused ? 'Lanjut' : 'Jeda',
             onTap: _pauseOrResume,
           ),
           const SizedBox(height: 10),

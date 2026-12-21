@@ -177,6 +177,12 @@ class SettingsScreen extends StatelessWidget {
                       value: 'Kamera • Mic • Foto & Video',
                       onTap: () => AppPermissions.openSettings(),
                     ),
+                    _SettingsRow(
+                      icon: Icons.picture_in_picture_alt_rounded,
+                      title: 'Panel Melayang',
+                      value: 'Di atas game',
+                      onTap: () => AppPermissions.requestOverlayPermission(),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 12),

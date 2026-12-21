@@ -11,7 +11,7 @@ import '../models/media_item.dart';
 import '../services/platform_bridge.dart';
 import '../services/screen_recorder.dart';
 import '../theme.dart';
-import '../widgets/countdown.dart';
+import '../widgets/floating_recorder_controls.dart';
 import '../widgets/scribble_overlay.dart';
 import '../widgets/setting_sheet.dart';
 import '../widgets/soft_background.dart';
@@ -38,9 +38,6 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
   double _fps = 60;
   double? _temperature;
 
-  Offset _panelOffset = Offset.zero;
-  bool _panelPositioned = false;
-
   Timer? _monitorTimer;
   Timer? _temperatureTimer;
 
@@ -53,16 +50,6 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
     _readTemperature();
     if (widget.autoStart) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _start());
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_panelPositioned) {
-      final Size size = MediaQuery.of(context).size;
-      _panelOffset = Offset(size.width - 90, size.height * 0.44);
-      _panelPositioned = true;
     }
   }
 
@@ -128,8 +115,6 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
   Future<void> _start() async {
     if (_busy || _recorder.isRecording) return;
     setState(() => _busy = true);
-    await runCountdown(context);
-    if (!mounted) return;
 
     final bool micGranted = await AppPermissions.microphoneGranted();
     final bool wantsAudio = _mic || _deviceAudio;
@@ -306,21 +291,11 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
             ),
           ),
           if (_recorder.isRecording)
-            Positioned(
-              left: _panelOffset.dx,
-              top: _panelOffset.dy,
-              child: GestureDetector(
-                onPanUpdate: (DragUpdateDetails details) {
-                  final Size size = MediaQuery.of(context).size;
-                  setState(() {
-                    _panelOffset = Offset(
-                      (_panelOffset.dx + details.delta.dx).clamp(8.0, size.width - 84).toDouble(),
-                      (_panelOffset.dy + details.delta.dy).clamp(90.0, size.height - 220).toDouble(),
-                    );
-                  });
-                },
-                child: _buildFloatingPanel(),
-              ),
+            FloatingRecorderControls(
+              paused: _recorder.isPaused,
+              onPauseResume: _pauseOrResume,
+              onStop: _stop,
+              onScribble: () => setState(() => _showScribble = true),
             ),
           if (_showScribble)
             ScribbleOverlay(onClose: () => setState(() => _showScribble = false)),
@@ -666,42 +641,6 @@ class _ScreenRecordScreenState extends State<ScreenRecordScreen> {
     );
   }
 
-  Widget _buildFloatingPanel() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 11),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(color: Color(0x331565C0), blurRadius: 22, offset: Offset(0, 8)),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          _PanelButton(
-            icon: _recorder.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-            label: _recorder.isPaused ? 'Lanjut' : 'Jeda',
-            onTap: _pauseOrResume,
-          ),
-          const SizedBox(height: 10),
-          _PanelButton(
-            icon: Icons.stop_rounded,
-            label: 'Stop',
-            color: AppColors.recRed,
-            onTap: _stop,
-          ),
-          const SizedBox(height: 10),
-          _PanelButton(
-            icon: Icons.brush_rounded,
-            label: 'Corat',
-            color: AppColors.blue,
-            onTap: () => setState(() => _showScribble = true),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _InfoCard extends StatelessWidget {
@@ -823,41 +762,3 @@ class _Pill extends StatelessWidget {
   }
 }
 
-class _PanelButton extends StatelessWidget {
-  const _PanelButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.color = AppColors.ink,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        children: <Widget>[
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: color, size: 22),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: AppColors.inkSoft),
-          ),
-        ],
-      ),
-    );
-  }
-}

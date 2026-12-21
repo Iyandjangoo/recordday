@@ -8,7 +8,7 @@ import '../core/settings.dart';
 import '../services/platform_bridge.dart';
 import '../services/screen_recorder.dart';
 import '../theme.dart';
-import '../widgets/countdown.dart';
+import '../widgets/floating_recorder_controls.dart';
 import '../widgets/soft_background.dart';
 import 'gallery_screen.dart';
 
@@ -57,9 +57,6 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
     await Future<void>.delayed(const Duration(milliseconds: 450));
     if (!mounted) return;
 
-    await runCountdown(context);
-    if (!mounted) return;
-
     final bool micGranted = await AppPermissions.microphoneGranted();
     final bool started = await _recorder.start(audio: micGranted && AppSettings.instance.audio.useMic);
     if (!mounted) return;
@@ -95,43 +92,66 @@ class _GameRecordScreenState extends State<GameRecordScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.skySoft,
-      body: SoftBackground(
-        child: SafeArea(
-          bottom: false,
-          child: AnimatedBuilder(
-            animation: Listenable.merge(<Listenable>[_recorder, AppSettings.instance]),
-            builder: (BuildContext context, Widget? _) {
-              return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(18, 8, 18, 40),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    _buildHeader(),
-                    const SizedBox(height: 16),
-                    _buildHero(),
-                    const SizedBox(height: 14),
-                    if (!_recorder.isActive) ...<Widget>[
-                      const Text(
-                        'Pilih Game',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.ink),
-                      ),
-                      const SizedBox(height: 10),
-                      _buildGamePicker(),
-                      const SizedBox(height: 14),
-                      _buildAntiLagCard(),
-                      const SizedBox(height: 16),
-                      _buildStartButton(),
-                    ] else ...<Widget>[
-                      _buildRecordingActions(),
-                    ],
-                  ],
-                ),
-              );
-            },
+      body: Stack(
+        children: <Widget>[
+          SoftBackground(
+            child: SafeArea(
+              bottom: false,
+              child: AnimatedBuilder(
+                animation: Listenable.merge(<Listenable>[_recorder, AppSettings.instance]),
+                builder: (BuildContext context, Widget? _) {
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 40),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        _buildHeader(),
+                        const SizedBox(height: 16),
+                        _buildHero(),
+                        const SizedBox(height: 14),
+                        if (!_recorder.isActive) ...<Widget>[
+                          const Text(
+                            'Pilih Game',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.ink),
+                          ),
+                          const SizedBox(height: 10),
+                          _buildGamePicker(),
+                          const SizedBox(height: 14),
+                          _buildAntiLagCard(),
+                          const SizedBox(height: 16),
+                          _buildStartButton(),
+                        ] else ...<Widget>[
+                          _buildRecordingActions(),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
-        ),
+          if (_recorder.isRecording)
+            FloatingRecorderControls(
+              paused: _recorder.isPaused,
+              onPauseResume: _pauseOrResume,
+              onStop: _stop,
+            ),
+        ],
       ),
     );
+  }
+
+  Future<void> _pauseOrResume() async {
+    if (!_recorder.isRecording) return;
+    if (_recorder.isPaused) {
+      final bool resumed = await _recorder.resume();
+      if (!mounted) return;
+      if (!resumed) _toast('Gagal melanjutkan rekaman');
+    } else {
+      final bool paused = await _recorder.pause();
+      if (!mounted) return;
+      if (!paused) _toast('Gagal menjeda rekaman');
+    }
   }
 
   Widget _buildHeader() {

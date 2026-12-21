@@ -59,4 +59,12 @@ class AppPermissions {
   static Future<bool> openSettings() => openAppSettings();
 
   static Future<bool> microphoneGranted() => Permission.microphone.isGranted;
+
+  /// Izin SYSTEM_ALERT_WINDOW untuk bubble melayang di atas game.
+  static Future<bool> requestOverlayPermission() async {
+    final PermissionStatus status = await Permission.systemAlertWindow.request();
+    return status.isGranted;
+  }
+
+  static Future<bool> hasOverlayPermission() => Permission.systemAlertWindow.isGranted;
 }

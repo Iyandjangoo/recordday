@@ -45,6 +45,18 @@ class MainActivity : FlutterActivity() {
     private var pendingStartResult: MethodChannel.Result? = null
     private var pendingConfig: Map<String, Any>? = null
 
+    override fun onResume() {
+        super.onResume()
+        AppVisibility.foreground = true
+        ScreenRecordService.instance?.syncOverlayVisibility()
+    }
+
+    override fun onPause() {
+        AppVisibility.foreground = false
+        ScreenRecordService.instance?.syncOverlayVisibility()
+        super.onPause()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -414,7 +426,13 @@ class MainActivity : FlutterActivity() {
  * Foreground service yang menahan MediaProjection + MediaRecorder tetap hidup
  * saat aplikasi di background (mis. saat merekam game).
  */
-class ScreenRecordService : Service() {
+class ScreenRecordService : Service() {    private var windowManager: WindowManager? = null
+    private var overlayRoot: android.widget.LinearLayout? = null
+    private var overlayPanel: android.widget.LinearLayout? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
+    private var pauseButton: android.widget.TextView? = null
+    private var overlayExpanded = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -480,13 +498,30 @@ class ScreenRecordService : Service() {
             "recordingStarted",
             mapOf("path" to (ScreenRecordEngine.outputPath ?: ""))
         )
+        syncOverlayVisibility()
         return START_NOT_STICKY
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
     override fun onDestroy() {
+        instance = null
+        removeOverlay()
         super.onDestroy()
         if (ScreenRecordEngine.isRecording) {
             ScreenRecordEngine.stop(this, notify = true)
+        }
+    }
+
+    /** Bubble hanya tampil saat aplikasi RecordDay tidak terlihat (di atas game). */
+    fun syncOverlayVisibility() {
+        if (AppVisibility.foreground) {
+            removeOverlay()
+        } else {
+            showOverlay()
         }
     }
 
@@ -559,7 +594,166 @@ class ScreenRecordService : Service() {
             .build()
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /** Bubble melayang di atas aplikasi lain (butuh izin SYSTEM_ALERT_WINDOW). */
+    private fun showOverlay() {
+        if (overlayRoot != null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            !android.provider.Settings.canDrawOverlays(this)
+        ) {
+            return
+        }
+
+        val manager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        windowManager = manager
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            },
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            android.graphics.PixelFormat.TRANSLUCENT
+        )
+        params.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+        params.x = dp(18)
+        params.y = dp(220)
+        overlayParams = params
+
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dp(22).toFloat()
+                setColor(android.graphics.Color.WHITE)
+                setStroke(dp(1), android.graphics.Color.parseColor("#E3EDF9"))
+            }
+            elevation = dp(8).toFloat()
+        }
+
+        val header = android.widget.TextView(this).apply {
+            text = "● REC"
+            setTextColor(android.graphics.Color.parseColor("#FF0000"))
+            textSize = 12f
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+        }
+        header.setOnTouchListener(dragListener())
+        root.addView(header)
+
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+        }
+
+        val pause = actionButton("Jeda", android.graphics.Color.parseColor("#102A43")) {
+            if (ScreenRecordEngine.isPaused) {
+                if (ScreenRecordEngine.resume()) {
+                    ScreenRecordEngine.listener?.invoke("recordingResumed", null)
+                }
+            } else {
+                if (ScreenRecordEngine.pause()) {
+                    ScreenRecordEngine.listener?.invoke("recordingPaused", null)
+                }
+            }
+            pauseButton?.text = if (ScreenRecordEngine.isPaused) "Lanjut" else "Jeda"
+        }
+        pauseButton = pause
+        panel.addView(pause)
+        panel.addView(actionButton("Stop", android.graphics.Color.parseColor("#FF0000")) {
+            ScreenRecordEngine.stop(this, notify = true)
+        })
+        root.addView(panel)
+        overlayPanel = panel
+        overlayRoot = root
+
+        try {
+            manager.addView(root, params)
+        } catch (_: Exception) {
+            overlayRoot = null
+            overlayPanel = null
+            pauseButton = null
+        }
+    }
+
+    private fun actionButton(label: String, color: Int, onClick: () -> Unit): android.widget.TextView {
+        return android.widget.TextView(this).apply {
+            text = label
+            setTextColor(color)
+            textSize = 11f
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun dragListener(): android.view.View.OnTouchListener {
+        var initialX = 0
+        var initialY = 0
+        var touchX = 0f
+        var touchY = 0f
+        return android.view.View.OnTouchListener { _, event ->
+            val params = overlayParams
+            val manager = windowManager
+            val root = overlayRoot
+            if (params == null || manager == null || root == null) {
+                false
+            } else {
+                when (event.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        touchX = event.rawX
+                        touchY = event.rawY
+                        true
+                    }
+
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        params.x = initialX + (event.rawX - touchX).toInt()
+                        params.y = initialY + (event.rawY - touchY).toInt()
+                        try {
+                            manager.updateViewLayout(root, params)
+                        } catch (_: Exception) {
+                        }
+                        true
+                    }
+
+                    android.view.MotionEvent.ACTION_UP -> {
+                        if (kotlin.math.abs(event.rawX - touchX) < 12 &&
+                            kotlin.math.abs(event.rawY - touchY) < 12
+                        ) {
+                            overlayExpanded = !overlayExpanded
+                            overlayPanel?.visibility =
+                                if (overlayExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                        }
+                        true
+                    }
+
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun removeOverlay() {
+        val root = overlayRoot ?: return
+        try {
+            windowManager?.removeView(root)
+        } catch (_: Exception) {
+        }
+        overlayRoot = null
+        overlayPanel = null
+        pauseButton = null
+    }
+
     companion object {
+        var instance: ScreenRecordService? = null
         const val ACTION_START = "com.recordday.app.action.START"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_DATA = "data"
@@ -858,4 +1052,10 @@ object ScreenRecordEngine {
     }
 
     private const val MIN_VALID_SIZE = 100 * 1024L
+}
+
+/** Status aplikasi RecordDay terlihat atau tidak (dipakai bubble overlay). */
+object AppVisibility {
+    @Volatile
+    var foreground = false
 }

@@ -44,6 +44,17 @@ class ScreenRecorder extends ChangeNotifier {
       _reset();
       return null;
     }
+    if (call.method == 'recordingPaused') {
+      _paused = true;
+      notifyListeners();
+      return null;
+    }
+    if (call.method == 'recordingResumed') {
+      _paused = false;
+      _startedAt = DateTime.now().subtract(_elapsed);
+      notifyListeners();
+      return null;
+    }
     if (call.method == 'recordingStopped') {
       final Object? arguments = call.arguments;
       final Map<dynamic, dynamic>? args =

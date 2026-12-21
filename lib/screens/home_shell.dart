@@ -4,7 +4,6 @@ import '../core/capture_mode.dart';
 import '../core/settings.dart';
 import '../services/media_library.dart';
 import '../theme.dart';
-import '../widgets/countdown.dart';
 import '../widgets/permission_dialog.dart';
 import 'camera_screen.dart';
 import 'gallery_screen.dart';
@@ -37,8 +36,6 @@ class _HomeShellState extends State<HomeShell> {
     if (!allowed || !context.mounted) return;
 
     if (mode.isCamera) {
-      await runCountdown(context);
-      if (!context.mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (BuildContext _) => CameraScreen(mode: mode)),
       );
